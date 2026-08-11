@@ -146,8 +146,9 @@ NB_ARG_STRING(runtime_type,
 NB_ARG_STRING(worker_type, XFERBENCH_WORKER_NIXL, "Type of worker [nixl, nvshmem]");
 NB_ARG_STRING(backend,
               XFERBENCH_BACKEND_UCX,
-              "Name of NIXL backend [UCX, GDS, GDS_MT, AIS, POSIX, GPUNETIO, MOONCAKE, HF3FS, OBJ, "
-              "REDIS, GUSLI, AZURE_BLOB, DOCA_MEMOS, DAOS] (only used with nixl worker)");
+              "Name of NIXL backend [UCX, GDS, GDS_MT, OPENDS, AIS, POSIX, GPUNETIO, MOONCAKE, "
+              "HF3FS, OBJ, REDIS, GUSLI, AZURE_BLOB, DOCA_MEMOS, DAOS] (only used with nixl "
+              "worker)");
 NB_ARG_STRING(initiator_seg_type,
               XFERBENCH_SEG_TYPE_DRAM,
               "Type of memory segment for initiator [DRAM, VRAM]. Note: the backend must support "
@@ -212,6 +213,12 @@ NB_ARG_INT32(gds_batch_limit, 128, "Batch limit for GDS operations (only used wi
 NB_ARG_INT32(gds_mt_num_threads,
              1,
              "Number of Taskflow worker threads for GDS_MT and AIS backends");
+
+// OpenDS options - only used when backend is OPENDS
+NB_ARG_INT32(opends_num_threads, 4, "Number of worker threads used by the OpenDS plugin");
+NB_ARG_UINT64(opends_max_request_size,
+              0,
+              "Largest single OpenDS read/write in bytes (0 keeps the plugin default)");
 
 // TODO: We should take rank wise device list as input to extend support
 // <rank>:<device_list>, ...
@@ -427,6 +434,8 @@ std::string xferBenchConfig::benchmark_group = "default";
 int xferBenchConfig::gds_batch_pool_size = 0;
 int xferBenchConfig::gds_batch_limit = 0;
 int xferBenchConfig::gds_mt_num_threads = 0;
+int xferBenchConfig::opends_num_threads = 0;
+size_t xferBenchConfig::opends_max_request_size = 0;
 std::string xferBenchConfig::gpunetio_device_list = "";
 std::string xferBenchConfig::gpunetio_oob_list = "";
 std::string xferBenchConfig::gpunetio_gid_index = "0";
@@ -786,6 +795,12 @@ xferBenchConfig::loadParams(void) {
 
         if (backend == XFERBENCH_BACKEND_GDS_MT || backend == XFERBENCH_BACKEND_AIS) {
             gds_mt_num_threads = NB_ARG(gds_mt_num_threads);
+        }
+
+        // Load OpenDS-specific configurations if backend is OPENDS
+        if (backend == XFERBENCH_BACKEND_OPENDS) {
+            opends_num_threads = NB_ARG(opends_num_threads);
+            opends_max_request_size = NB_ARG(opends_max_request_size);
         }
 
         // Load POSIX-specific configurations if backend is POSIX
@@ -1213,8 +1228,8 @@ xferBenchConfig::printConfig() {
     if (worker_type == XFERBENCH_WORKER_NIXL) {
         printOption(
             "Backend "
-            "(--backend=[UCX,GDS,GDS_MT,AIS,POSIX,MOONCAKE,HF3FS,OBJ,REDIS,GUSLI,AZURE_BLOB,"
-            "DOCA_MEMOS,DAOS])",
+            "(--backend=[UCX,GDS,GDS_MT,OPENDS,AIS,POSIX,MOONCAKE,HF3FS,OBJ,REDIS,GUSLI,"
+            "AZURE_BLOB,DOCA_MEMOS,DAOS])",
             backend);
         printOption("Enable pt (--enable_pt=[0,1])", std::to_string(enable_pt));
         printOption("Progress threads (--progress_threads=N)", std::to_string(progress_threads));
@@ -1243,6 +1258,14 @@ xferBenchConfig::printConfig() {
         if (backend == XFERBENCH_BACKEND_GDS_MT || backend == XFERBENCH_BACKEND_AIS) {
             printOption("GDS_MT / AIS thread pool (--gds_mt_num_threads=N)",
                         std::to_string(gds_mt_num_threads));
+        }
+
+        // Print OpenDS options if backend is OPENDS
+        if (backend == XFERBENCH_BACKEND_OPENDS) {
+            printOption("OpenDS Number of threads (--opends_num_threads=N)",
+                        std::to_string(opends_num_threads));
+            printOption("OpenDS Max request size (--opends_max_request_size=N)",
+                        std::to_string(opends_max_request_size));
         }
 
         // Print POSIX options if backend is POSIX

@@ -265,6 +265,14 @@ xferBenchNixlWorker::xferBenchNixlWorker(const std::vector<std::string> &devices
         std::cout << "AIS backend" << std::endl;
         backend_params["thread_count"] = std::to_string(xferBenchConfig::gds_mt_num_threads);
         std::cout << "AIS thread_count: " << xferBenchConfig::gds_mt_num_threads << std::endl;
+    } else if (0 == xferBenchConfig::backend.compare(XFERBENCH_BACKEND_OPENDS)) {
+        std::cout << "OPENDS backend" << std::endl;
+        backend_params["num_threads"] = std::to_string(xferBenchConfig::opends_num_threads);
+        if (xferBenchConfig::opends_max_request_size != 0) {
+            backend_params["max_request_size"] =
+                std::to_string(xferBenchConfig::opends_max_request_size);
+        }
+        std::cout << "OPENDS num threads: " << xferBenchConfig::opends_num_threads << std::endl;
     } else if (0 == xferBenchConfig::backend.compare(XFERBENCH_BACKEND_POSIX)) {
         if (!xferBenchConfig::plugin_parameters) {
             // Preserve the existing flags-only POSIX parameter assembly.

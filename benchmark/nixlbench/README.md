@@ -45,7 +45,7 @@ A comprehensive benchmarking tool for the NVIDIA Inference Xfer Library (NIXL) t
 ## Features
 
 - **Multiple Communication Backends**: UCX, GPUNETIO, Mooncake, Libfabric for network communication
-- **Storage Backend Support**: GDS, GDS_MT, AIS, POSIX, HF3FS, OBJ (S3), AZURE_BLOB,
+- **Storage Backend Support**: GDS, GDS_MT, OPENDS, AIS, POSIX, HF3FS, OBJ (S3), AZURE_BLOB,
   GUSLI, INFINIA, DAOS for storage operations
 - **Flexible Communication Patterns**:
   - **Pairwise**: Point-to-point communication between pairs
@@ -567,6 +567,9 @@ wait
 # Single-instance GDS storage benchmark, when GPUDirect Storage is available
 ./nixlbench --backend GDS --filepath /mnt/storage/testdir --storage_enable_direct
 
+# Storage benchmark with the OpenDS backend
+./nixlbench --backend OPENDS --filepath /mnt/storage --storage_enable_direct 1
+
 # S3 object storage benchmark
 ./nixlbench --backend OBJ --obj_bucket_name my-bucket \
   --obj_access_key "$AWS_ACCESS_KEY_ID" --obj_secret_key "$AWS_SECRET_ACCESS_KEY"
@@ -587,7 +590,7 @@ wait
 --config_file PATH         # Configuration file (default: NONE)
 --runtime_type NAME        # Type of runtime to use [ETCD, ASIO] (default: ETCD)
 --worker_type NAME         # Worker to use to transfer data [nixl, nvshmem] (default: nixl)
---backend NAME             # Communication backend [UCX, GDS, GDS_MT, AIS, POSIX, GPUNETIO, MOONCAKE, HF3FS, OBJ, AZURE_BLOB, GUSLI, INFINIA, DAOS] (default: UCX)
+--backend NAME             # Communication backend [UCX, GDS, GDS_MT, OPENDS, AIS, POSIX, GPUNETIO, MOONCAKE, HF3FS, OBJ, AZURE_BLOB, GUSLI, INFINIA, DAOS] (default: UCX)
 --benchmark_group NAME     # Name of benchmark group for parallel runs (default: default)
 ```
 
@@ -642,7 +645,7 @@ devices can differ between the initiator and target processes.
 --etcd_endpoints URL       # ETCD server URL when using --runtime_type ETCD
 ```
 
-#### Storage Backend Options (GDS, GDS_MT, AIS, POSIX, HF3FS, OBJ, AZURE_BLOB, DAOS)
+#### Storage Backend Options (GDS, GDS_MT, OPENDS, AIS, POSIX, HF3FS, OBJ, AZURE_BLOB, DAOS)
 ```
 --filepath DIR             # Existing directory where the benchmark files are created (default: current directory)
 --num_files NUM            # Number of files used by benchmark (default: 1)
@@ -661,6 +664,12 @@ devices can differ between the initiator and target processes.
 ```
 --gds_batch_pool_size NUM  # Batch pool size for GDS operations (default: 32)
 --gds_batch_limit NUM      # Batch limit for GDS operations (default: 128)
+```
+
+**OpenDS Backend:**
+```
+--opends_num_threads NUM       # Worker threads used by the OpenDS plugin (default: 4)
+--opends_max_request_size NUM  # Largest single OpenDS read/write in bytes (default: 0, keeps the plugin default)
 ```
 
 **GDS_MT / AIS `mt` mode (multi-threaded file backends):**
