@@ -19,32 +19,20 @@
 
 using opends_plugin_t = nixlBackendPluginCreator<nixlOpendsEngine>;
 
-namespace {
-
-const nixl_b_params_t opends_params = {
-    {"num_threads", "Worker threads issuing opends I/O (0 runs inline on the caller)"},
-    {"max_request_size", "Largest single opends read/write, in bytes"},
-};
-
-} // namespace
-
+// getPluginParams() hands this map to callers as the starting parameter values,
+// so it carries defaults, not documentation. See the plugin README for the
+// supported keys.
 #ifdef STATIC_PLUGIN_OPENDS
 nixlBackendPlugin *
 createStaticOPENDSPlugin() {
-    return opends_plugin_t::create(NIXL_PLUGIN_API_VERSION,
-                                   "OPENDS",
-                                   "0.1.0",
-                                   opends_params,
-                                   {DRAM_SEG, VRAM_SEG, FILE_SEG});
+    return opends_plugin_t::create(
+        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {DRAM_SEG, VRAM_SEG, FILE_SEG});
 }
 #else
 extern "C" NIXL_PLUGIN_EXPORT nixlBackendPlugin *
 nixl_plugin_init() {
-    return opends_plugin_t::create(NIXL_PLUGIN_API_VERSION,
-                                   "OPENDS",
-                                   "0.1.0",
-                                   opends_params,
-                                   {DRAM_SEG, VRAM_SEG, FILE_SEG});
+    return opends_plugin_t::create(
+        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {DRAM_SEG, VRAM_SEG, FILE_SEG});
 }
 
 extern "C" NIXL_PLUGIN_EXPORT void
