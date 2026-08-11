@@ -43,6 +43,11 @@ if is_variable('gds_backend_interface') or is_variable(
     subdir('cuda_gds')
 endif
 
+# opends_backend_lib is only set when src/plugins/opends actually built.
+if enabled_plugins.get('OPENDS') and is_variable('opends_backend_lib')
+    subdir('opends')
+endif
+
 cc = meson.get_compiler('cpp')
 libtransfer_engine = cc.find_library('transfer_engine', required: false)
 disable_mooncake_backend = get_option('disable_mooncake_backend')
