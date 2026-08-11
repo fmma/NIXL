@@ -83,6 +83,22 @@ expects the benchmark to have created the file itself; pointing it at a file
 left behind by an earlier `WRITE` run fails the check for every storage
 backend, not just this one.
 
+### With `libopends_aisio`
+
+The aisio backend reaches the drive over PCIe P2P, so a run needs three things
+beyond the flags above:
+
+* `--initiator_seg_type VRAM`. aisio DMAs into accelerator memory; registering
+  host `malloc` memory fails with `xnvme_mem_map ... rc=-5`.
+* `OPENDS_HOMI_DEV`, `OPENDS_HOMI_SOCKET` and `OPENDS_HOMI_MNT` in the
+  environment, naming the device HOMI owns, its control socket, and the mount
+  point.
+* A data file created *before* the HOMI stack came up, passed with
+  `--filenames`. aisio resolves file extents from the xal tree that the HOMI
+  daemon snapshots at startup, so allocating a file underneath it yields
+  `xal_from_shm(); err(-116)`. In `READ` mode nixlbench leaves an existing file
+  of sufficient size untouched, which keeps the tree valid for the whole run.
+
 ## File registration
 
 `FILE_SEG` descriptors work in both NIXL registration modes:
