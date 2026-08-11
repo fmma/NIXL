@@ -94,6 +94,7 @@
 #define XFERBENCH_BACKEND_GDS "GDS"
 #define XFERBENCH_BACKEND_GDS_MT "GDS_MT"
 #define XFERBENCH_BACKEND_POSIX "POSIX"
+#define XFERBENCH_BACKEND_OPENDS "OPENDS"
 #define XFERBENCH_BACKEND_GPUNETIO "GPUNETIO"
 #define XFERBENCH_BACKEND_MOONCAKE "Mooncake"
 #define XFERBENCH_BACKEND_HF3FS "HF3FS"
@@ -204,6 +205,8 @@ public:
     static int gds_batch_pool_size;
     static int gds_batch_limit;
     static int gds_mt_num_threads;
+    static int opends_num_threads;
+    static size_t opends_max_request_size;
     static std::string gpunetio_device_list;
     static std::string gpunetio_oob_list;
     static long page_size;
