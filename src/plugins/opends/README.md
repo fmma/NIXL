@@ -69,6 +69,20 @@ The OpenDS batch API is not used: the `aisio` backend returns
 `OPENDS_ASYNC_NOT_SUPPORTED` for it, so only the synchronous path works across
 all three backends.
 
+## Benchmarking
+
+`nixlbench` drives the plugin as a storage backend, with no ETCD needed:
+
+```sh
+nixlbench --backend OPENDS --filepath /mnt/storage --storage_enable_direct 1 \
+          --opends_num_threads 4
+```
+
+`--check_consistency 1` validates the transferred data. On a `READ` run it
+expects the benchmark to have created the file itself; pointing it at a file
+left behind by an earlier `WRITE` run fails the check for every storage
+backend, not just this one.
+
 ## File registration
 
 `FILE_SEG` descriptors work in both NIXL registration modes:
