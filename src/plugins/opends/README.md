@@ -1,0 +1,94 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# OpenDS Backend Plugin
+
+Moves data between files and host or accelerator memory through
+[OpenDS](https://github.com/xnvme/opends), a vendor-neutral accelerator direct
+storage API that is structurally compatible with NVIDIA cuFile.
+
+The plugin is a local storage backend: `supportsLocal()` is true,
+`supportsRemote()` and `supportsNotif()` are false. Supported memory types are
+`DRAM_SEG`, `VRAM_SEG` and `FILE_SEG`.
+
+## Relationship to the GDS plugin
+
+Both plugins target the same transfer shape. The difference is which
+implementation performs the I/O. The `GDS` plugin calls cuFile directly; this
+plugin calls the OpenDS API, which dispatches to whichever OpenDS backend was
+linked:
+
+| OpenDS library | Data path |
+| -------------- | --------- |
+| `libopends_aisio` | Raw NVMe PCIe P2P DMA into GPU memory (xNVMe upcie-cuda, HOMI/qublk) |
+| `libopends_gds` | NVIDIA cuFile |
+| `libopends_ref` | POSIX `pread`/`pwrite` on host buffers |
+
+## Building
+
+The plugin builds when `opends.h` and one OpenDS backend library are found, and
+CUDA is available:
+
+```sh
+meson setup build -Dopends_path=/usr/local -Dopends_lib=opends_aisio
+```
+
+* `opends_path` — OpenDS install prefix (default `/usr/local/`).
+* `opends_lib` — backend library to link. Empty (the default) picks the first of
+  `opends_aisio`, `opends_gds`, `opends_ref` that is present.
+
+CUDA is required for `cudaSetDevice()` during `VRAM_SEG` registration.
+
+## Runtime parameters
+
+Passed as backend parameters at `createBackend()`:
+
+* `num_threads` (default 4) — worker threads issuing OpenDS I/O. OpenDS exposes
+  a synchronous read/write API, so the plugin runs those calls on its own
+  threads to keep `postXfer()` non-blocking. `0` runs each operation inline on
+  the calling thread, which makes `postXfer()` block until the transfer is done.
+* `max_request_size` — largest single OpenDS read or write, in bytes. Larger
+  descriptors are split. Defaults to the driver's `max_direct_io_size`, or 16
+  MiB if the driver does not report one.
+
+The OpenDS batch API is not used: the `aisio` backend returns
+`OPENDS_ASYNC_NOT_SUPPORTED` for it, so only the synchronous path works across
+all three backends.
+
+## File registration
+
+`FILE_SEG` descriptors work in both NIXL registration modes:
+
+* fd-in-`devId`, with `metaInfo` carrying the path.
+* Path mode, where `metaInfo` is `<modes>:<path>` and the plugin opens the file.
+  See [`src/utils/file/README.md`](../../utils/file/README.md#path-mode-file-registration).
+  Each path-mode file needs a unique `devId`.
+
+Files should be opened with `O_DIRECT` (path mode: the `direct` flag); the
+plugin warns otherwise, since only `libopends_ref` handles buffered files. Read
+and write offsets must be LBA-aligned for the `aisio` backend, which reports
+`OPENDS_INVALID_VALUE` for an unaligned start offset.
+
+Buffers must be registered before use, as with cuFile. `registerMem()` calls
+`opends_buf_register()` so the backend can set up its DMA mappings.
+
+## Notes
+
+`opends_driver_open()` is process-global and rejects a second open, so the
+plugin refcounts it across engine instances. Transfers cannot be cancelled once
+issued, so `releaseReqH()` waits for the outstanding operations of that request
+to finish before freeing the handle.

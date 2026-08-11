@@ -127,6 +127,7 @@ Some plugins may have additional build requirements, see them here:
 - [Mooncake](src/plugins/mooncake/README.md)
 - [POSIX](src/plugins/posix/README.md)
 - [GDS](src/plugins/cuda_gds/README.md)
+- [OpenDS](src/plugins/opends/README.md)
 
 ## Getting started
 ### Build & install
