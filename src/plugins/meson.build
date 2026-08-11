@@ -59,6 +59,14 @@ if enabled_plugins.get('GDS') or enabled_plugins.get('GDS_MT')
     endif
 endif
 
+if enabled_plugins.get('OPENDS')
+    if not cuda_dep.found() and is_explicit_enable
+        error('OPENDS plugin requested but CUDA dependency not found')
+    elif cuda_dep.found()
+        subdir('opends')
+    endif
+endif
+
 cc = meson.get_compiler('cpp')
 libtransfer_engine = cc.find_library('transfer_engine', required: false)
 if enabled_plugins.get('MOONCAKE')

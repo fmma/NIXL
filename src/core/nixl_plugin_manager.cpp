@@ -836,6 +836,10 @@ void nixlPluginManager::registerBuiltinPlugins() {
     NIXL_REGISTER_STATIC_PLUGIN(Backend, GDS_MT)
 #endif
 
+#ifdef STATIC_PLUGIN_OPENDS
+    NIXL_REGISTER_STATIC_PLUGIN(Backend, OPENDS)
+#endif
+
 #ifdef STATIC_PLUGIN_POSIX
     NIXL_REGISTER_STATIC_PLUGIN(Backend, POSIX)
 #endif
