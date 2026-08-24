@@ -567,7 +567,7 @@ sudo systemctl start etcd && sudo systemctl enable etcd
 
 **OpenDS Backend:**
 ```
---opends_num_threads NUM       # Worker threads used by the OpenDS plugin (default: 4)
+--opends_num_threads NUM       # Worker threads for the OpenDS plugin's synchronous fallback path (default: 4)
 --opends_max_request_size NUM  # Largest single OpenDS read/write in bytes (default: 0, keeps the plugin default)
 ```
 

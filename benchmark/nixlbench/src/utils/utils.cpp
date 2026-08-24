@@ -118,7 +118,9 @@ NB_ARG_INT32(gds_batch_limit, 128, "Batch limit for GDS operations (only used wi
 NB_ARG_INT32(gds_mt_num_threads, 1, "Number of threads used by GDS MT plugin");
 
 // OpenDS options - only used when backend is OPENDS
-NB_ARG_INT32(opends_num_threads, 4, "Number of worker threads used by the OpenDS plugin");
+NB_ARG_INT32(opends_num_threads,
+             4,
+             "Worker threads for the OpenDS plugin's synchronous fallback path");
 NB_ARG_UINT64(opends_max_request_size,
               0,
               "Largest single OpenDS read/write in bytes (0 keeps the plugin default)");
