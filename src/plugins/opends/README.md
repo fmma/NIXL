@@ -47,8 +47,8 @@ CUDA is available:
 meson setup build -Dopends_path=/usr/local -Dopends_lib=opends_aisio
 ```
 
-* `opends_path` — OpenDS install prefix (default `/usr/local/`).
-* `opends_lib` — backend library to link. Empty (the default) picks the first of
+* `opends_path` - OpenDS install prefix (default `/usr/local/`).
+* `opends_lib` - backend library to link. Empty (the default) picks the first of
   `opends_aisio`, `opends_gds`, `opends_ref` that is present.
 
 CUDA is required for `cudaSetDevice()` during `VRAM_SEG` registration.
@@ -57,17 +57,17 @@ CUDA is required for `cudaSetDevice()` during `VRAM_SEG` registration.
 
 Passed as backend parameters at `createBackend()`:
 
-* `num_threads` (default 4) — worker threads issuing OpenDS I/O. OpenDS exposes
-  a synchronous read/write API, so the plugin runs those calls on its own
-  threads to keep `postXfer()` non-blocking. `0` runs each operation inline on
-  the calling thread, which makes `postXfer()` block until the transfer is done.
-* `max_request_size` — largest single OpenDS read or write, in bytes. Larger
+* `num_threads` (default 4) - worker threads for the synchronous fallback path
+  only (see below). `0` runs each operation inline on the calling thread, which
+  makes `postXfer()` block until the transfer is done. The async path ignores
+  this and starts no threads of its own.
+* `max_request_size` - largest single OpenDS read or write, in bytes. Larger
   descriptors are split. Defaults to the driver's `max_direct_io_size`, or 16
   MiB if the driver does not report one.
 
-The OpenDS batch API is not used: the `aisio` backend returns
-`OPENDS_ASYNC_NOT_SUPPORTED` for it, so only the synchronous path works across
-all three backends.
+The OpenDS batch API is not used. It is built on the same async primitives the
+plugin already drives directly, and its per-batch status has no advantage over
+one future per operation.
 
 ## Benchmarking
 
@@ -99,6 +99,21 @@ beyond the flags above:
   `xal_from_shm(); err(-116)`. In `READ` mode nixlbench leaves an existing file
   of sufficient size untouched, which keeps the tree valid for the whole run.
 
+## Transfer path
+
+`postXfer()` submits every operation with `opends_async_read()` or
+`opends_async_write()`, one `opends_async_future_t` per operation, and returns
+without waiting. `checkXfer()` reads the futures' `done` flags, so a status poll
+never blocks. Submission runs on the calling thread, which keeps it on the
+thread whose accelerator context OpenDS captured at `opends_driver_open()`.
+
+`libopends_gds` has no async path, since cuFile offers no stream-free async
+primitive to map it onto. The first submit there returns
+`OPENDS_ASYNC_NOT_SUPPORTED`, and the plugin then runs every operation through
+`opends_sync_read()`/`opends_sync_write()` on `num_threads` worker threads for
+the rest of the engine's life. Both paths publish their results through the same
+futures, so completion handling is identical.
+
 ## File registration
 
 `FILE_SEG` descriptors work in both NIXL registration modes:
@@ -121,4 +136,6 @@ Buffers must be registered before use, as with cuFile. `registerMem()` calls
 `opends_driver_open()` is process-global and rejects a second open, so the
 plugin refcounts it across engine instances. Transfers cannot be cancelled once
 issued, so `releaseReqH()` waits for the outstanding operations of that request
-to finish before freeing the handle.
+to finish before freeing the handle. A future is caller-owned storage that has
+to keep its address from submit until awaited, so the plugin sizes the vector
+once per prepped request and only resizes it while nothing is in flight.

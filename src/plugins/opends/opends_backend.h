@@ -17,6 +17,7 @@
 #ifndef NIXL_SRC_PLUGINS_OPENDS_OPENDS_BACKEND_H
 #define NIXL_SRC_PLUGINS_OPENDS_OPENDS_BACKEND_H
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -130,6 +131,8 @@ private:
     mutable nixl::opends::HandleCache handles_;
     nixl::PathModeDevIdRegistry path_mode_devids_;
     std::unique_ptr<nixl::opends::Queue> queue_;
+    // Cleared for good the first time opends reports no async path.
+    mutable std::atomic<bool> async_io_{true};
     size_t max_request_size_ = 0;
 };
 

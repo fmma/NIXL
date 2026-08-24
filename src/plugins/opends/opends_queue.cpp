@@ -16,31 +16,157 @@
  */
 #include "opends_queue.h"
 
-#include <cstdlib>
+#include <atomic>
+#include <thread>
 
 #include "common/nixl_log.h"
 #include "opends_utils.h"
 
-void
-nixlOpendsBackendReqH::complete(nixl_status_t op_status) {
-    if (op_status != NIXL_SUCCESS) {
-        nixl_status_t expected = NIXL_SUCCESS;
-        status.compare_exchange_strong(expected, op_status);
-    }
+namespace {
 
-    if (pending.fetch_sub(1) == 1) {
-        const std::lock_guard<std::mutex> lock(done_lock_);
-        done_cv_.notify_all();
-    }
+// The plugin reads the future's fields rather than calling opends_async_await:
+// a status poll must not block, and an opends library without an async path
+// answers await with OPENDS_ASYNC_NOT_SUPPORTED whatever the future holds.
+bool
+futureDone(opends_async_future_t &future) {
+    return std::atomic_ref<unsigned>(future.done).load(std::memory_order_acquire) != 0;
 }
 
 void
-nixlOpendsBackendReqH::drain() const {
-    std::unique_lock<std::mutex> lock(done_lock_);
-    done_cv_.wait(lock, [this] { return pending.load() == 0; });
+futureWait(opends_async_future_t &future) {
+    while (!futureDone(future)) {
+        std::this_thread::yield();
+    }
+}
+
+const char *
+opName(const nixl::opends::Op &op) {
+    return op.is_read ? "opends read" : "opends write";
+}
+
+opends_error_t
+startOp(const nixl::opends::Op &op, opends_async_future_t *future) {
+    return op.is_read ? opends_async_read(op.fh, op.addr, op.size, op.file_offset, 0, future) :
+                        opends_async_write(op.fh, op.addr, op.size, op.file_offset, 0, future);
+}
+
+// Byte count, or a negated opends_op_error_t: the same result an async future
+// carries, so the fallback publishes it the same way.
+ssize_t
+runSync(const nixl::opends::Op &op) {
+    return op.is_read ? opends_sync_read(op.fh, op.addr, op.size, op.file_offset, 0) :
+                        opends_sync_write(op.fh, op.addr, op.size, op.file_offset, 0);
+}
+
+} // namespace
+
+void
+nixlOpendsBackendReqH::arm() {
+    futures.resize(ops.size());
+    for (auto &future : futures) {
+        future.result = 0;
+        std::atomic_ref<unsigned>(future.done).store(0, std::memory_order_relaxed);
+    }
+
+    cursor_ = 0;
+    status_ = NIXL_IN_PROG;
+}
+
+void
+nixlOpendsBackendReqH::settle(size_t idx, ssize_t result) {
+    opends_async_future_t &future = futures[idx];
+
+    future.result = result;
+    std::atomic_ref<unsigned>(future.done).store(1, std::memory_order_release);
+}
+
+nixl_status_t
+nixlOpendsBackendReqH::poll() {
+    if (status_ != NIXL_IN_PROG) {
+        return status_;
+    }
+
+    for (; cursor_ < futures.size(); ++cursor_) {
+        if (!futureDone(futures[cursor_])) {
+            return NIXL_IN_PROG;
+        }
+    }
+
+    status_ = collect();
+    return status_;
+}
+
+nixl_status_t
+nixlOpendsBackendReqH::collect() {
+    nixl_status_t status = NIXL_SUCCESS;
+
+    for (size_t i = 0; i < futures.size(); ++i) {
+        const nixl::opends::Op &op = ops[i];
+        const ssize_t ret = futures[i].result;
+        nixl_status_t op_status = NIXL_SUCCESS;
+
+        if (ret < 0) {
+            const opends_error_t err = {static_cast<opends_op_error_t>(-ret), 0};
+            NIXL_ERROR << opName(op) << " failed at file offset " << op.file_offset << " size "
+                       << op.size << ": " << nixl::opends::errorString(err);
+            op_status = nixl::opends::toNixlStatus(err);
+        } else if (static_cast<size_t>(ret) != op.size) {
+            NIXL_ERROR << opName(op) << " short transfer: got " << ret << " of " << op.size
+                       << " bytes at file offset " << op.file_offset;
+            op_status = NIXL_ERR_BACKEND;
+        }
+
+        if (status == NIXL_SUCCESS) {
+            status = op_status;
+        }
+    }
+
+    return status;
+}
+
+void
+nixlOpendsBackendReqH::drain() {
+    if (!posted_) {
+        return;
+    }
+
+    for (auto &future : futures) {
+        futureWait(future);
+    }
 }
 
 namespace nixl::opends {
+
+nixl_status_t
+submitAsync(nixlOpendsBackendReqH *req) {
+    req->arm();
+
+    for (size_t i = 0; i < req->ops.size(); ++i) {
+        const Op &op = req->ops[i];
+        const opends_error_t err = startOp(op, &req->futures[i]);
+        if (err.err == OPENDS_SUCCESS) {
+            continue;
+        }
+
+        // Nothing is in flight yet, so the caller can still pick another path.
+        if (i == 0 && err.err == OPENDS_ASYNC_NOT_SUPPORTED) {
+            return NIXL_ERR_NOT_SUPPORTED;
+        }
+
+        NIXL_ERROR << opName(op) << " submit failed at file offset " << op.file_offset << " size "
+                   << op.size << ": " << errorString(err);
+
+        // Earlier ops still write their futures; settle the rest so the
+        // request completes with this error rather than hanging.
+        for (size_t j = i; j < req->ops.size(); ++j) {
+            req->settle(j, -static_cast<ssize_t>(err.err));
+        }
+        break;
+    }
+
+    req->markPosted();
+    return NIXL_IN_PROG;
+}
 
 Queue::Queue(unsigned num_threads) {
     threads_.reserve(num_threads);
@@ -62,38 +188,15 @@ Queue::~Queue() {
 }
 
 nixl_status_t
-Queue::run(const Op &op) {
-    const ssize_t ret = op.is_read ?
-        opends_read(op.fh, op.addr, op.size, op.file_offset, 0) :
-        opends_write(op.fh, op.addr, op.size, op.file_offset, 0);
-
-    if (ret < 0) {
-        const opends_error_t err = {static_cast<opends_op_error_t>(-ret), 0};
-        NIXL_ERROR << (op.is_read ? "opends_read" : "opends_write")
-                   << " failed at file offset " << op.file_offset << " size " << op.size << ": "
-                   << errorString(err);
-        return toNixlStatus(err);
-    }
-
-    if (static_cast<size_t>(ret) != op.size) {
-        NIXL_ERROR << (op.is_read ? "opends_read" : "opends_write") << " short transfer: got "
-                   << ret << " of " << op.size << " bytes at file offset " << op.file_offset;
-        return NIXL_ERR_BACKEND;
-    }
-
-    return NIXL_SUCCESS;
-}
-
-void
 Queue::submit(nixlOpendsBackendReqH *req) const {
-    req->status.store(NIXL_SUCCESS);
-    req->pending.store(req->ops.size());
+    req->arm();
+    req->markPosted();
 
     if (threads_.empty()) {
-        for (const auto &op : req->ops) {
-            req->complete(run(op));
+        for (size_t i = 0; i < req->ops.size(); ++i) {
+            req->settle(i, runSync(req->ops[i]));
         }
-        return;
+        return NIXL_IN_PROG;
     }
 
     {
@@ -103,6 +206,8 @@ Queue::submit(nixlOpendsBackendReqH *req) const {
         }
     }
     cv_.notify_all();
+
+    return NIXL_IN_PROG;
 }
 
 void
@@ -120,7 +225,7 @@ Queue::worker() {
             queue_.pop_front();
         }
 
-        item.req->complete(run(item.req->ops[item.idx]));
+        item.req->settle(item.idx, runSync(item.req->ops[item.idx]));
     }
 }
 
