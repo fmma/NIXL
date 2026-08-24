@@ -19,7 +19,6 @@
 
 #include <sys/types.h>
 
-#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -44,30 +43,64 @@ struct Op {
 
 } // namespace nixl::opends
 
-// A prepped transfer, reusable across posts. `pending` reaches zero once every
-// op has run; `status` latches the first failure.
+// A prepped transfer, reusable across posts. Each op carries an opends async
+// future; the futures are the single completion channel, whether the op ran
+// through opends_async_read/write or through the synchronous fallback queue.
+// opends requires a future to keep its address from submit until awaited, so
+// the vector is only ever resized while nothing is in flight.
 class nixlOpendsBackendReqH : public nixlBackendReqH {
 public:
     std::vector<nixl::opends::Op> ops;
-    std::atomic<size_t> pending{0};
-    std::atomic<nixl_status_t> status{NIXL_SUCCESS};
+    std::vector<opends_async_future_t> futures;
+
+    // Sizes the futures to the ops and marks every one as not yet complete.
+    void
+    arm();
 
     void
-    complete(nixl_status_t op_status);
+    markPosted() {
+        posted_ = true;
+    }
 
-    // Blocks until no op of this request is queued or running.
+    bool
+    posted() const {
+        return posted_;
+    }
+
+    // Publishes a result opends did not produce itself, for an op the fallback
+    // queue ran or for one that never reached the backend. The future is
+    // caller-owned storage, so writing it here is the same handoff opends does.
     void
-    drain() const;
+    settle(size_t idx, ssize_t result);
+
+    // NIXL_IN_PROG while any op is outstanding, else the request status.
+    nixl_status_t
+    poll();
+
+    // Blocks until no op of this request is outstanding.
+    void
+    drain();
 
 private:
-    mutable std::mutex done_lock_;
-    mutable std::condition_variable done_cv_;
+    nixl_status_t
+    collect();
+
+    bool posted_ = false;
+    size_t cursor_ = 0;
+    nixl_status_t status_ = NIXL_SUCCESS;
 };
 
 namespace nixl::opends {
 
-// Fixed pool of threads running the synchronous opends read/write calls, so
-// postXfer stays non-blocking. num_threads == 0 runs ops inline on the caller.
+// Submits every op of the request through the opends async API. Returns
+// NIXL_IN_PROG once the request is posted, or NIXL_ERR_NOT_SUPPORTED with
+// nothing submitted when the linked opends library has no async path.
+nixl_status_t
+submitAsync(nixlOpendsBackendReqH *req);
+
+// Fallback for opends libraries without an async path (gds): a fixed pool of
+// threads running the synchronous read/write calls, so postXfer stays
+// non-blocking. num_threads == 0 runs ops inline on the caller.
 class Queue {
 public:
     explicit Queue(unsigned num_threads);
@@ -77,7 +110,7 @@ public:
     Queue &
     operator=(const Queue &) = delete;
 
-    void
+    nixl_status_t
     submit(nixlOpendsBackendReqH *req) const;
 
 private:
@@ -88,9 +121,6 @@ private:
 
     void
     worker();
-
-    static nixl_status_t
-    run(const Op &op);
 
     mutable std::mutex lock_;
     mutable std::condition_variable cv_;

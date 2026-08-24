@@ -260,31 +260,35 @@ nixlOpendsEngine::postXfer(const nixl_xfer_op_t &operation,
         return NIXL_ERR_INVALID_PARAM;
     }
 
-    if (req->pending.load() != 0) {
+    if (req->posted() && req->poll() == NIXL_IN_PROG) {
         NIXL_ERROR << "OPENDS: repost of a request that is still in progress";
         return NIXL_ERR_REPOST_ACTIVE;
     }
 
-    queue_->submit(req);
-    return NIXL_IN_PROG;
+    if (async_io_.load(std::memory_order_relaxed)) {
+        const nixl_status_t status = nixl::opends::submitAsync(req);
+        if (status != NIXL_ERR_NOT_SUPPORTED) {
+            return status;
+        }
+
+        NIXL_INFO << "OPENDS: linked opends library has no async path; running I/O through the "
+                     "worker threads instead";
+        async_io_.store(false, std::memory_order_relaxed);
+    }
+
+    return queue_->submit(req);
 }
 
 nixl_status_t
 nixlOpendsEngine::checkXfer(nixlBackendReqH *handle) const {
-    const auto *req = static_cast<const nixlOpendsBackendReqH *>(handle);
-
-    if (req->pending.load() != 0) {
-        return NIXL_IN_PROG;
-    }
-
-    return req->status.load();
+    return static_cast<nixlOpendsBackendReqH *>(handle)->poll();
 }
 
 nixl_status_t
 nixlOpendsEngine::releaseReqH(nixlBackendReqH *handle) const {
     auto *req = static_cast<nixlOpendsBackendReqH *>(handle);
 
-    // opends synchronous I/O cannot be cancelled; wait the ops out.
+    // opends I/O cannot be cancelled; wait the ops out.
     req->drain();
     delete req;
     return NIXL_SUCCESS;
