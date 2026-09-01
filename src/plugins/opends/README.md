@@ -34,7 +34,7 @@ linked:
 
 | OpenDS library | Data path |
 | -------------- | --------- |
-| `libopends_aisio` | Raw NVMe PCIe P2P DMA into GPU memory (xNVMe upcie-cuda, HOMI/qublk) |
+| `libopends_aisio` | Raw NVMe PCIe P2P DMA into GPU memory (xNVMe upcie-cuda, homi/qublk/xal) |
 | `libopends_gds` | NVIDIA cuFile |
 | `libopends_ref` | POSIX `pread`/`pwrite` on host buffers |
 
@@ -85,19 +85,35 @@ backend, not just this one.
 
 ### With `libopends_aisio`
 
-The aisio backend reaches the drive over PCIe P2P, so a run needs three things
-beyond the flags above:
+The aisio backend reaches the drive over PCIe P2P, so a run needs more than the
+flags above:
 
 * `--initiator_seg_type VRAM`. aisio DMAs into accelerator memory; registering
   host `malloc` memory fails with `xnvme_mem_map ... rc=-5`.
-* `OPENDS_HOMI_DEV`, `OPENDS_HOMI_SOCKET` and `OPENDS_HOMI_MNT` in the
-  environment, naming the device HOMI owns, its control socket, and the mount
-  point.
-* A data file created *before* the HOMI stack came up, passed with
-  `--filenames`. aisio resolves file extents from the xal tree that the HOMI
-  daemon snapshots at startup, so allocating a file underneath it yields
-  `xal_from_shm(); err(-116)`. In `READ` mode nixlbench leaves an existing file
-  of sufficient size untouched, which keeps the tree valid for the whole run.
+* A running homi stack. A homi server is the primary of an xNVMe multi-process
+  group and holds the userspace NVMe controllers, `qublk` re-exports each one
+  as a block device, a filesystem is mounted over it, and `xal-server`
+  publishes each mount's extent index over POSIX shared memory. The plugin
+  joins the group as a secondary and takes its device set from it, so no
+  parameter and no environment variable names a device.
+* `OPENDS_AISIO_SHM_ID` matching the group the homi server created. Default 1
+  on both sides.
+* `OPENDS_AISIO_IO_THREADS` at least as large as the device count. aisio gives
+  the workers to the devices round-robin, and driver open fails when a device
+  would get none. The default is 2, or the device count when that is larger.
+* `OPENDS_AISIO_DEVICE_HEAP_MB` when another process in the group already
+  holds a GPU heap. Without one the second `opends_driver_open()` fails with
+  `ENOMEM`.
+* Files under the mounts the group covers. A registered file binds to the
+  device whose extent index resolves its path, so spreading `--filenames`
+  across the mounts is what spreads the I/O across devices. nixlbench needs
+  one buffer per file, and it makes `--num_threads` times
+  `--num_initiator_dev` of them, so raise those together with `--num_files`.
+
+The file no longer has to exist before the stack comes up. `xal-server`
+re-indexes as the filesystem changes, and aisio marks the index dirty after a
+write, so `nixlbench` can create its own data file and read it back in the same
+run.
 
 ## Transfer path
 
