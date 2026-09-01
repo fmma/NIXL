@@ -54,6 +54,12 @@ below 16 KiB and costs a third above it, so it needs to match the workload.
 Queue depth, the idle spin window and the alignment hint were all swept and all
 of them are already at a good value by default.
 
+A later section, Multiple devices, repeats a smaller sweep on a second host
+whose OpenDS group holds four drives. There the plugin reads at 40.3 GB/s,
+against about 45.2 GB/s of aggregate peer to peer bandwidth the platform
+allows, and the tunable that matters becomes the number of drives the files are
+spread over.
+
 ## Test system
 
 One host, `swissknife`, running Ubuntu 24.04.4 with a custom `6.8.12-dmabuf`
@@ -522,6 +528,71 @@ async API with block-aligned offsets and sizes, so it never reaches either path.
 It would matter for a caller that issues unaligned I/O, which nixlbench does
 not.
 
+### Multiple devices
+
+Everything above is one drive on `swissknife`. This section is a separate
+measurement, on a different host, of what the plugin does when the OpenDS group
+holds more than one drive. It uses OpenDS at `e510e70` on branch
+`feat/multi-device` of `fmma/opends-fork`.
+
+The host is `smrc`: four NVMe SSDs, an NVIDIA H100, Ubuntu 26.04, CUDA 13.3.
+The drives share a firmware defect that gives them all the same subsystem NQN
+and controller id, so the kernel `nvme` driver keeps only one of them. OpenDS
+does not care, because homi addresses each controller by PCI BDF. A `homi`
+server owns the four controllers in userspace, `qublk` re-exports each one as a
+`ublk` block device with an XFS mount, and `xal-server` publishes the extent
+index of each mount over shared memory. The NIXL plugin joins that group as a
+secondary through `xnvme_mproc_get_info`, so it inherits all four devices at
+once and no parameter names a device.
+
+The device count is a property of the group, so the way to vary it from the
+benchmark side is where the files sit. Every run below reads four files with
+`--op_type READ --initiator_seg_type VRAM --storage_enable_direct 1`. The
+1 device column puts all four files on one mount; the 4 device column puts one
+file on each. Thread count, block size and buffer count are the same in both.
+
+Reads scale with the number of drives, and the scaling gets better as the
+initiator offers more concurrency. At 1 MiB with `OPENDS_AISIO_IO_THREADS=4`:
+
+| nixlbench threads | 1 device (GB/s) | 4 devices (GB/s) |
+| --- | --- | --- |
+| 4 | 10.33 | 20.46 |
+| 8 | 11.59 | 31.00 |
+| 16 | 12.43 | 40.33 |
+
+Four devices are worth 2.0x at four threads and 3.2x at sixteen. One device
+stops scaling after four threads and only pays in latency: average latency goes
+from 406 us to 1350 us between four and sixteen threads for 20 percent more
+throughput. Four devices absorb the same threads, reaching 416 us at sixteen
+threads, which is where the 40.3 GB/s comes from.
+
+The block size ladder shows the same shape at four threads:
+
+| block size | 1 device (GB/s) | 4 devices (GB/s) |
+| --- | --- | --- |
+| 64 KiB | 5.81 | 6.58 |
+| 256 KiB | 6.76 | 21.04 |
+| 1 MiB | 10.55 | 19.83 |
+| 4 MiB | 12.04 | 35.45 |
+
+At 64 KiB the spread buys almost nothing, because four threads at 64 KiB do not
+keep one drive busy, let alone four. From 256 KiB up the second, third and
+fourth drive start to count.
+
+The aisio worker count matters less than the device count. At four devices,
+1 MiB and eight nixlbench threads, four aisio threads read at 30.13 GB/s and
+eight at 31.22. Sixteen failed to create the backend at all
+(`NIXL_ERR_BACKEND`); the cause was not investigated.
+
+For scale, a peer measurement on this host put the aggregate NVMe to H100 P2P
+ceiling at about 45.2 GB/s, so 40.3 GB/s is close to what the platform allows.
+
+These runs are weaker evidence than the `swissknife` ones. Each point was
+measured once, with no repeatability statistics, against a homi stack that was
+already running and shared with other work. The GPU clock state was sampled
+once mid-sweep, at P0 and PCIe Gen5 x16, rather than monitored throughout, and
+the drives' PCIe link generation was not checked at all.
+
 ## Configuration guidance
 
 Lock the GPU clocks before measuring anything that reads into VRAM. Without
@@ -538,10 +609,18 @@ fewer at depth two or more reaches 7.2 GB/s, and no batch of eight or more
 reaches it at any depth. At 1 MiB the opposite holds and a wide batch is what
 scales, to 7.37 GB/s at batch 64 depth 8.
 
-Leave `OPENDS_AISIO_IO_THREADS` at 1 unless the workload is dominated by blocks
-of 16 KiB or smaller. One thread reaches the link ceiling at every block size
-from 32 KiB up, and extra threads cost up to a third there. Below 16 KiB the
-relationship inverts and eight threads are worth a factor of four.
+On a single device, leave `OPENDS_AISIO_IO_THREADS` at 1 unless the workload is
+dominated by blocks of 16 KiB or smaller. One thread reaches the link ceiling at
+every block size from 32 KiB up, and extra threads cost up to a third there.
+Below 16 KiB the relationship inverts and eight threads are worth a factor of
+four. With more than one device the floor is the device count instead, since one
+worker cannot drive several drives; four workers over four drives were within
+4 percent of eight, and sixteen failed to open the backend.
+
+Spread the files over the mounts when the group holds several devices, and give
+the initiator enough threads to use them. Four drives were worth 2.0x at four
+threads and 3.2x at sixteen; with all the files on one mount the extra threads
+bought 20 percent and tripled the latency.
 
 Leave `OPENDS_AISIO_IDLE_SPIN_US` at its default of 200. Raising it to 2000
 changed nothing outside the run to run spread. Lowering it to 0 is only safe
@@ -577,7 +656,8 @@ are small, so the practical cost is low, but `/run` is tmpfs.
 
 Writes. Every run in this report is `--op_type READ`.
 
-Multi-GPU and multi-process. One initiator, one GPU, one file.
+Multi-GPU. One initiator and one GPU everywhere, including the multi-device
+section, which varies the drive count and not the GPU count.
 
 Any hardware other than the one host described above. The 7.4 GB/s ceiling is a
 property of a Gen4 x4 link, and every conclusion about where the ceiling sits
@@ -606,3 +686,7 @@ NIXL at commit `5c4642cf` on branch `feat/opends-backend`, with uncommitted
 changes to the OPENDS plugin under `src/plugins/opends/` and to
 `benchmark/nixlbench/`. OpenDS at commit `7d3d299` on branch
 `feat/aisio-unaligned-head` of `fmma/opends-fork`.
+
+The multi-device section was measured separately on 2026-09-01 on `smrc`, with
+NIXL at commit `d7c9a23a` and OpenDS at commit `e510e70` on branch
+`feat/multi-device`.
