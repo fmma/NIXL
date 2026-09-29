@@ -328,7 +328,11 @@ memory.
 
 Best rate over all batch and depth splits at each level of concurrency, GB/s.
 `GDS` is the batch cuFile backend, `GDS_MT N` is the thread pool backend with N
-threads, `OPENDS tN` is `OPENDS_AISIO_IO_THREADS=N`.
+threads, `OPENDS tN` is `OPENDS_AISIO_IO_THREADS=N`. These were two plugins when
+the sweep ran. Upstream commit `3a7cf956` has since put both engines in
+`src/plugins/cuda_gds`, where `GDS` selects between them with `mode=batch` and
+`mode=mt` and `GDS_MT` remains as a compatibility name, so the two columns now
+name one plugin in two modes.
 
 **4K block**
 
