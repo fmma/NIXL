@@ -26,13 +26,13 @@ using opends_plugin_t = nixlBackendPluginCreator<nixlOpendsEngine>;
 nixlBackendPlugin *
 createStaticOPENDSPlugin() {
     return opends_plugin_t::create(
-        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {DRAM_SEG, VRAM_SEG, FILE_SEG});
+        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {VRAM_SEG, FILE_SEG});
 }
 #else
 extern "C" NIXL_PLUGIN_EXPORT nixlBackendPlugin *
 nixl_plugin_init() {
     return opends_plugin_t::create(
-        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {DRAM_SEG, VRAM_SEG, FILE_SEG});
+        NIXL_PLUGIN_API_VERSION, "OPENDS", "0.1.0", {}, {VRAM_SEG, FILE_SEG});
 }
 
 extern "C" NIXL_PLUGIN_EXPORT void
