@@ -28,6 +28,9 @@
 
 namespace nixl::opends {
 
+constexpr unsigned kDefaultNumThreads = 4;
+constexpr size_t kDefaultMaxRequestSize = 16 * 1024 * 1024;
+
 nixl_status_t
 toNixlStatus(const opends_error_t &err);
 

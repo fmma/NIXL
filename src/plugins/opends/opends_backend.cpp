@@ -29,9 +29,6 @@
 
 namespace {
 
-constexpr unsigned DEFAULT_NUM_THREADS = 4;
-constexpr size_t DEFAULT_MAX_REQUEST_SIZE = 16 * 1024 * 1024;
-
 size_t
 driverMaxDirectIoSize() {
     opends_drv_props_t props = {};
@@ -61,16 +58,16 @@ nixlOpendsEngine::nixlOpendsEngine(const nixlBackendInitParams *init_params)
         return;
     }
 
-    unsigned num_threads = DEFAULT_NUM_THREADS;
+    unsigned num_threads = nixl::opends::kDefaultNumThreads;
     try {
         const nixl_b_params_t *custom_params = init_params->customParams;
-        num_threads =
-            nixl::getBackendParamDefaulted(custom_params, "num_threads", DEFAULT_NUM_THREADS);
+        num_threads = nixl::getBackendParamDefaulted(
+            custom_params, "num_threads", nixl::opends::kDefaultNumThreads);
         const size_t driver_limit = driverMaxDirectIoSize();
         max_request_size_ = nixl::getBackendParamDefaulted(
             custom_params,
             "max_request_size",
-            driver_limit != 0 ? driver_limit : DEFAULT_MAX_REQUEST_SIZE);
+            driver_limit != 0 ? driver_limit : nixl::opends::kDefaultMaxRequestSize);
     }
     catch (const std::exception &e) {
         NIXL_ERROR << e.what();
