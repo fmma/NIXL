@@ -17,13 +17,14 @@ limitations under the License.
 
 # OpenDS Backend Plugin
 
-Moves data between files and host or accelerator memory through
+Moves data between files and accelerator memory through
 [OpenDS](https://github.com/xnvme/opends), a vendor-neutral accelerator direct
 storage API that is structurally compatible with NVIDIA cuFile.
 
 The plugin is a local storage backend: `supportsLocal()` is true,
 `supportsRemote()` and `supportsNotif()` are false. Supported memory types are
-`DRAM_SEG`, `VRAM_SEG` and `FILE_SEG`.
+`VRAM_SEG` and `FILE_SEG`. Host memory is not offered, because `libopends_aisio`
+cannot map it (`xnvme_mem_map ... rc=-5`).
 
 ## Relationship to the GDS plugin
 

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-// Round-trip smoke test for the OPENDS plugin: writes a DRAM buffer to a file
+// Round-trip smoke test for the OPENDS plugin: writes a VRAM buffer to a file
 // and reads it back through a second buffer. Runs against whichever opends
 // backend the plugin was linked with.
 
@@ -27,6 +27,9 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
+
+#include <cuda_runtime.h>
 
 #include "nixl.h"
 #include "nixl_descriptors.h"
@@ -35,7 +38,7 @@
 namespace {
 
 constexpr size_t kTransferSize = 1 << 20;
-constexpr size_t kAlignment = 4096;
+constexpr int kCudaDevice = 0;
 const std::string kAgentName = "OpendsTester";
 
 class Failure {};
@@ -60,17 +63,30 @@ waitDone(nixlAgent &agent, nixlXferReqH *req, const std::string &what) {
 // opends requires buffers to come from opends_alloc() or opends_buf_register();
 // the agent registration below drives the latter.
 void *
-allocAligned(size_t size) {
+allocDevice(size_t size) {
     void *p = nullptr;
-    if (posix_memalign(&p, kAlignment, size) != 0) {
+    cudaError_t err;
+
+    err = cudaMalloc(&p, size);
+    if (err != cudaSuccess) {
         return nullptr;
     }
-    std::memset(p, 0, size);
+    err = cudaMemset(p, 0, size);
+    if (err != cudaSuccess) {
+        cudaFree(p);
+        return nullptr;
+    }
     return p;
 }
 
 int
 run(const std::string &path) {
+    cudaError_t cuda_err = cudaSetDevice(kCudaDevice);
+    if (cuda_err != cudaSuccess) {
+        std::cerr << "cudaSetDevice failed: " << cudaGetErrorString(cuda_err) << std::endl;
+        return EXIT_FAILURE;
+    }
+
     nixlAgentConfig cfg(false);
     nixlAgent agent(kAgentName, cfg);
 
@@ -78,15 +94,21 @@ run(const std::string &path) {
     nixl_b_params_t params;
     check(agent.createBackend("OPENDS", params, opends), "createBackend(OPENDS)");
 
-    void *src = allocAligned(kTransferSize);
-    void *dst = allocAligned(kTransferSize);
+    void *src = allocDevice(kTransferSize);
+    void *dst = allocDevice(kTransferSize);
     if (src == nullptr || dst == nullptr) {
-        std::cerr << "buffer allocation failed" << std::endl;
+        std::cerr << "device buffer allocation failed" << std::endl;
         return EXIT_FAILURE;
     }
 
+    std::vector<uint8_t> pattern(kTransferSize);
     for (size_t i = 0; i < kTransferSize; i++) {
-        static_cast<uint8_t *>(src)[i] = static_cast<uint8_t>(i & 0xff);
+        pattern[i] = static_cast<uint8_t>(i & 0xff);
+    }
+    cuda_err = cudaMemcpy(src, pattern.data(), kTransferSize, cudaMemcpyHostToDevice);
+    if (cuda_err != cudaSuccess) {
+        std::cerr << "cudaMemcpy to src failed: " << cudaGetErrorString(cuda_err) << std::endl;
+        return EXIT_FAILURE;
     }
 
     const int fd = open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_DIRECT, 0644);
@@ -95,14 +117,13 @@ run(const std::string &path) {
         return EXIT_FAILURE;
     }
 
-    nixl_reg_dlist_t src_reg(DRAM_SEG);
-    nixl_reg_dlist_t dst_reg(DRAM_SEG);
+    nixl_reg_dlist_t src_reg(VRAM_SEG);
+    nixl_reg_dlist_t dst_reg(VRAM_SEG);
     nixl_reg_dlist_t file_reg(FILE_SEG);
 
-    src_reg.addDesc(nixlBlobDesc{reinterpret_cast<uintptr_t>(src), kTransferSize, 0, ""});
-    dst_reg.addDesc(nixlBlobDesc{reinterpret_cast<uintptr_t>(dst), kTransferSize, 0, ""});
-    file_reg.addDesc(
-        nixlBlobDesc{0, kTransferSize, static_cast<uint64_t>(fd), path});
+    src_reg.addDesc(nixlBlobDesc{reinterpret_cast<uintptr_t>(src), kTransferSize, kCudaDevice, ""});
+    dst_reg.addDesc(nixlBlobDesc{reinterpret_cast<uintptr_t>(dst), kTransferSize, kCudaDevice, ""});
+    file_reg.addDesc(nixlBlobDesc{0, kTransferSize, static_cast<uint64_t>(fd), path});
 
     check(agent.registerMem(src_reg), "registerMem(src)");
     check(agent.registerMem(dst_reg), "registerMem(dst)");
@@ -124,16 +145,25 @@ run(const std::string &path) {
     waitDone(agent, read_req, "read transfer");
     agent.releaseXferReq(read_req);
 
-    const int cmp = std::memcmp(src, dst, kTransferSize);
+    std::vector<uint8_t> readback(kTransferSize);
+    cuda_err = cudaMemcpy(readback.data(), dst, kTransferSize, cudaMemcpyDeviceToHost);
+    int cmp = -1;
+    if (cuda_err == cudaSuccess) {
+        cmp = std::memcmp(pattern.data(), readback.data(), kTransferSize);
+    }
 
     agent.deregisterMem(file_reg);
     agent.deregisterMem(dst_reg);
     agent.deregisterMem(src_reg);
     close(fd);
     std::filesystem::remove(path);
-    free(src);
-    free(dst);
+    cudaFree(src);
+    cudaFree(dst);
 
+    if (cuda_err != cudaSuccess) {
+        std::cerr << "cudaMemcpy from dst failed: " << cudaGetErrorString(cuda_err) << std::endl;
+        return EXIT_FAILURE;
+    }
     if (cmp != 0) {
         std::cerr << "data mismatch after round trip" << std::endl;
         return EXIT_FAILURE;
