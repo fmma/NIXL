@@ -584,8 +584,14 @@ The aisio worker count matters less than the device count. At four devices,
 eight at 31.22. Sixteen failed to create the backend at all
 (`NIXL_ERR_BACKEND`); the cause was not investigated.
 
-For scale, a peer measurement on this host put the aggregate NVMe to H100 P2P
-ceiling at about 45.2 GB/s, so 40.3 GB/s is close to what the platform allows.
+Every point in the three tables above ran at nixlbench's defaults for
+`--start_batch_size`, `--max_batch_size` and `--pipeline_depth`, which are all
+1. In-flight requests therefore equalled the thread count, so the tables
+understate the stack and measure the drive count more than the plugin. Raising
+batch and depth took 1 MiB on four devices from 41.2 to 45.0 GB/s. The `aisio`
+project puts the aggregate NVMe to H100 P2P ceiling on this host class at
+45.2 GB/s, so with enough requests in flight the plugin reaches that ceiling at
+1 MiB.
 
 These runs are weaker evidence than the `swissknife` ones. Each point was
 measured once, with no repeatability statistics, against a homi stack that was
@@ -593,13 +599,45 @@ already running and shared with other work. The GPU clock state was sampled
 once mid-sweep, at P0 and PCIe Gen5 x16, rather than monitored throughout, and
 the drives' PCIe link generation was not checked at all.
 
+### Small blocks on four devices
+
+At 1 MiB the plugin reaches the platform ceiling. At 4 KiB it does not come
+close.
+
+Raising batch and depth off their defaults took 4 KiB from 0.94 to 3.71 GB/s,
+and widening the batch to 512 reached 5.8 GB/s, about 1.4M IOPS. Past that
+nothing on the NIXL side moved it. Pipeline depth 4 and 8 were identical,
+`OPENDS_AISIO_QUEUE_DEPTH` from 8 to 512 stayed inside the 11 percent run to run
+spread, nixlbench threads from 4 to 32 spanned 4.86 to 5.48 GB/s, and batch 512
+and 1024 were the same. Every one of those runs used about 10 percent of the
+96 cores, the same as the 1 MiB run doing 45 GB/s, so the initiator was not CPU
+bound.
+
+A standalone harness that calls `opends_async_read` directly, with no NIXL in
+the process, peaks at 1.46M IOPS and 5.97 GB/s. The plugin reaches 1.4M and
+5.8 GB/s. The two agree inside the run to run spread, so NIXL and nixlbench cost
+nothing measurable here and the ceiling belongs to OpenDS. For scale, the
+`aisio` project reports 45.2 GB/s payload at 4 KiB on this host class with four
+devices, one CPU thread and queue depth 128, which is 11.0M IOPS. OpenDS is
+about 7.5x short of that.
+
+The scaling shape points at the one driver-wide `submit_lock` that
+`submit_async_op` takes in `opends_aisio.c`. A single submitting thread is
+already near peak because the lock is uncontended, more threads make it worse,
+more requests in flight change nothing, and 1 MiB is unaffected because
+45 GB/s there is only 43K operations per second. The lock was not profiled, so
+this is inference from the scaling shape and not a measurement.
+
 ## Configuration guidance
 
 Lock the GPU clocks before measuring anything that reads into VRAM. Without
 that the driver drops the PCIe link partway through a run and the result is a
 function of how long the process has been alive.
 
-Keep more than one request in flight. Depth 1 costs 17 to 18 percent at 64 KiB
+Keep more than one request in flight. nixlbench defaults `--start_batch_size`,
+`--max_batch_size` and `--pipeline_depth` to 1, which leaves only one request
+per thread outstanding and costs about 35 percent at 1 MiB and 6x at 4 KiB.
+Depth 1 costs 17 to 18 percent at 64 KiB
 and below even when the batch is wide, and far more when the batch is narrow as
 well: one descriptor at a time reads at 3.87 GB/s at 64 KiB where the best split
 reads at 7.44. Depth 2 captures most of it and depth 4 the rest.
@@ -613,9 +651,14 @@ On a single device, leave `OPENDS_AISIO_IO_THREADS` at 1 unless the workload is
 dominated by blocks of 16 KiB or smaller. One thread reaches the link ceiling at
 every block size from 32 KiB up, and extra threads cost up to a third there.
 Below 16 KiB the relationship inverts and eight threads are worth a factor of
-four. With more than one device the floor is the device count instead, since one
-worker cannot drive several drives; four workers over four drives were within
-4 percent of eight, and sixteen failed to open the backend.
+four.
+
+With more than one device the worker count has a floor, and the best value above
+that floor depends on the block size. Fewer workers than devices fails to open
+the backend, and so does sixteen workers over four devices. Bandwidth then wants
+two workers per device and IOPS wants one: at 1 MiB eight workers over four
+drives reach the 45.2 GB/s platform ceiling, but at 4 KiB eight workers give
+0.67M IOPS where four give 1.46M.
 
 Spread the files over the mounts when the group holds several devices, and give
 the initiator enough threads to use them. Four drives were worth 2.0x at four
@@ -627,8 +670,8 @@ changed nothing outside the run to run spread. Lowering it to 0 is only safe
 with one I/O thread and a pipeline deeper than 1.
 
 Leave `OPENDS_AISIO_QUEUE_DEPTH` at its default of 512. Nothing between 8 and
-512 changed the result, and every value above 512 fails to open the driver on
-this device.
+512 changed the result, on one device or on four, and every value above 512
+fails to open the driver on this device.
 
 `OPENDS_AISIO_ASSUME_ALIGNED_ONLY` is free to leave off. It changes nothing for
 block-aligned I/O, and turning it on makes an unaligned request fail instead of
@@ -689,4 +732,6 @@ changes to the OPENDS plugin under `src/plugins/opends/` and to
 
 The multi-device section was measured separately on 2026-09-01 on `smrc`, with
 NIXL at commit `d7c9a23a` and OpenDS at commit `e510e70` on branch
-`feat/multi-device`.
+`feat/multi-device`. The small block subsection and the concurrency corrections
+were measured on the same host on 2026-09-29, with NIXL at commit `c20e5386` and
+the same OpenDS commit.
