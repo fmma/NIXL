@@ -16,7 +16,6 @@
  */
 #include "opends_backend.h"
 
-#include <fcntl.h>
 #include <cuda_runtime.h>
 
 #include <algorithm>
@@ -37,16 +36,6 @@ driverMaxDirectIoSize() {
         return 0;
     }
     return props.max_direct_io_size;
-}
-
-void
-warnIfNotDirect(int fd) {
-    const int flags = fcntl(fd, F_GETFL);
-    if (flags >= 0 && (flags & O_DIRECT) == 0) {
-        NIXL_WARN << "OPENDS: fd " << fd
-                  << " is not open with O_DIRECT; only the reference opends backend supports "
-                     "buffered files";
-    }
 }
 
 } // namespace
@@ -107,8 +96,6 @@ nixlOpendsEngine::registerMem(const nixlBlobDesc &mem,
         }
 
         const int fd = md->file_fd.fd();
-        warnIfNotDirect(fd);
-
         if (nixl_status_t s = handles_.acquire(fd, md->handle); s != NIXL_SUCCESS) {
             return s;
         }
