@@ -36,7 +36,7 @@ linked:
 | OpenDS library | Data path |
 | -------------- | --------- |
 | `libopends_aisio` | Raw NVMe PCIe P2P DMA into GPU memory (xNVMe upcie-cuda, homi/qublk/xal) |
-| `libopends_gds` | NVIDIA cuFile |
+| `libopends_cufile` | NVIDIA cuFile |
 | `libopends_ref` | POSIX `pread`/`pwrite` on host buffers |
 
 ## Building
@@ -50,7 +50,7 @@ meson setup build -Dopends_path=/usr/local -Dopends_lib=opends_aisio
 
 * `opends_path` - OpenDS install prefix (default `/usr/local/`).
 * `opends_lib` - backend library to link. Empty (the default) picks the first of
-  `opends_aisio`, `opends_gds`, `opends_ref` that is present.
+  `opends_aisio`, `opends_cufile`, `opends_ref` that is present.
 
 CUDA is required for `cudaSetDevice()` during `VRAM_SEG` registration.
 
@@ -124,7 +124,7 @@ without waiting. `checkXfer()` reads the futures' `done` flags, so a status poll
 never blocks. Submission runs on the calling thread, which keeps it on the
 thread whose accelerator context OpenDS captured at `opends_driver_open()`.
 
-`libopends_gds` has no async path, since cuFile offers no stream-free async
+`libopends_cufile` has no async path, since cuFile offers no stream-free async
 primitive to map it onto. The first submit there returns
 `OPENDS_ASYNC_NOT_SUPPORTED`, and the plugin then runs every operation through
 `opends_sync_read()`/`opends_sync_write()` on `num_threads` worker threads for

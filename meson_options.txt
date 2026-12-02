@@ -25,7 +25,7 @@ option('infinia_path', type: 'string', value: '/opt/ddn/red/', description: 'Pat
 option('install_headers', type : 'boolean', value : true, description : 'install headers')
 option('gds_path', type: 'string', value: '/usr/local/cuda/', description: 'Path to GDS CuFile install')
 option('opends_path', type: 'string', value: '/usr/local/', description: 'Path to OpenDS install')
-option('opends_lib', type: 'string', value: '', description: 'OpenDS backend library to link (opends_aisio, opends_gds, opends_ref). Empty = first one found, in that order')
+option('opends_lib', type: 'string', value: '', description: 'OpenDS backend library to link (opends_aisio, opends_cufile, opends_ref). Empty = first one found, in that order')
 option('cudapath_inc', type: 'string', value: '', description: 'Include path for CUDA')
 option('cudapath_lib', type: 'string', value: '', description: 'Library path for CUDA')
 option('cudapath_stub', type: 'string', value: '', description: 'Extra Stub path for CUDA')
