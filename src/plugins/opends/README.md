@@ -140,8 +140,8 @@ futures, so completion handling is identical.
   See [`src/utils/file/README.md`](../../utils/file/README.md#path-mode-file-registration).
   Each path-mode file needs a unique `devId`.
 
-Files should be opened with `O_DIRECT` (path mode: the `direct` flag); the
-plugin warns otherwise, since only `libopends_ref` handles buffered files. Read
+Files have to be open with `O_DIRECT` (path mode: the `direct` flag). Every
+OpenDS library refuses the registration of a descriptor without it. Read
 and write offsets must be LBA-aligned for the `aisio` backend, which reports
 `OPENDS_INVALID_VALUE` for an unaligned start offset.
 
