@@ -98,7 +98,7 @@ namespace nixl::opends {
 nixl_status_t
 submitAsync(nixlOpendsBackendReqH *req);
 
-// Fallback for opends libraries without an async path (gds): a fixed pool of
+// Fallback for opends libraries without an async path (cufile): a fixed pool of
 // threads running the synchronous read/write calls, so postXfer stays
 // non-blocking. num_threads == 0 runs ops inline on the caller.
 class Queue {

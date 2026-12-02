@@ -34,7 +34,7 @@ opends_lib_opt = get_option('opends_lib')
 if opends_lib_opt != ''
     opends_candidates = [opends_lib_opt]
 else
-    opends_candidates = ['opends_aisio', 'opends_gds', 'opends_ref']
+    opends_candidates = ['opends_aisio', 'opends_cufile', 'opends_ref']
 endif
 
 opends_lib_name = ''
