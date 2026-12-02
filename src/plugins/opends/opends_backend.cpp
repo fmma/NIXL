@@ -41,7 +41,7 @@ driverMaxDirectIoSize() {
 } // namespace
 
 nixlOpendsEngine::nixlOpendsEngine(const nixlBackendInitParams *init_params)
-    : nixlBackendEngine(init_params) {
+    : nixlBackendEngine(init_params, nixl_backend_capability_t::LOCAL) {
     if (nixl_status_t s = driver_.open(); s != NIXL_SUCCESS) {
         this->initErr = true;
         return;
@@ -281,10 +281,6 @@ nixlOpendsEngine::releaseReqH(nixlBackendReqH *handle) const {
 nixl_status_t
 nixlOpendsEngine::queryMem(const nixl_reg_dlist_t &descs,
                            std::vector<nixl_query_resp_t> &resp) const {
-    std::vector<nixl_blob_t> metadata(descs.descCount());
-    for (int i = 0; i < descs.descCount(); ++i) {
-        metadata[i] = descs[i].metaInfo;
-    }
-
-    return nixl::queryFileInfoList(metadata, resp);
+    resp = nixl::queryFileInfoFromDescList(descs);
+    return NIXL_SUCCESS;
 }

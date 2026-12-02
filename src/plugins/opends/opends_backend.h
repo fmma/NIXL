@@ -51,21 +51,6 @@ public:
     explicit nixlOpendsEngine(const nixlBackendInitParams *init_params);
     ~nixlOpendsEngine() = default;
 
-    bool
-    supportsNotif() const override {
-        return false;
-    }
-
-    bool
-    supportsRemote() const override {
-        return false;
-    }
-
-    bool
-    supportsLocal() const override {
-        return true;
-    }
-
     nixl_mem_list_t
     getSupportedMems() const override {
         return {DRAM_SEG, VRAM_SEG, FILE_SEG};
