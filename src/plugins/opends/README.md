@@ -87,34 +87,27 @@ backend, not just this one.
 ### With `libopends_aisio`
 
 The aisio backend reaches the drive over PCIe P2P, so a run needs more than the
-flags above:
+flags above. This is the stack of OpenDS 0.5.0:
 
-* `--initiator_seg_type VRAM`. aisio DMAs into accelerator memory; registering
-  host `malloc` memory fails with `xnvme_mem_map ... rc=-5`.
+* `--initiator_seg_type VRAM`. aisio moves data between the drive and
+  accelerator memory by DMA; registering host `malloc` memory fails with
+  `xnvme_mem_map ... rc=-5`.
 * A running homi stack. A homi server is the primary of an xNVMe multi-process
-  group and holds the userspace NVMe controllers, `qublk` re-exports each one
-  as a block device, a filesystem is mounted over it, and `xal-server`
-  publishes each mount's extent index over POSIX shared memory. The plugin
-  joins the group as a secondary and takes its device set from it, so no
-  parameter and no environment variable names a device.
-* `OPENDS_AISIO_SHM_ID` matching the group the homi server created. Default 1
+  group and holds the userspace NVMe controller, `qublk` exports the drive as a
+  block device, and a filesystem is mounted over it. The group holds one drive.
+  The plugin joins the group as a secondary, so no parameter names the device.
+* `OPENDS_HOMI_MNT` set to the mount point of that filesystem. The driver does
+  not open without it.
+* `OPENDS_AISIO_HOMI_ID` matching the group the homi server created. Default 1
   on both sides.
-* `OPENDS_AISIO_IO_THREADS` at least as large as the device count. aisio gives
-  the workers to the devices round-robin, and driver open fails when a device
-  would get none. The default is 2, or the device count when that is larger.
-* `OPENDS_AISIO_DEVICE_HEAP_MB` when another process in the group already
-  holds a GPU heap. Without one the second `opends_driver_open()` fails with
-  `ENOMEM`.
-* Files under the mounts the group covers. A registered file binds to the
-  device whose extent index resolves its path, so spreading `--filenames`
-  across the mounts is what spreads the I/O across devices. nixlbench needs
-  one buffer per file, and it makes `--num_threads` times
-  `--num_initiator_dev` of them, so raise those together with `--num_files`.
+* Files on that filesystem. The registration of a file of another one fails.
 
-The file no longer has to exist before the stack comes up. `xal-server`
-re-indexes as the filesystem changes, and aisio marks the index dirty after a
-write, so `nixlbench` can create its own data file and read it back in the same
-run.
+The OpenDS README lists the other `OPENDS_AISIO_*` variables. The defaults are
+one I/O thread at queue depth 256.
+
+The driver maps a file when it is registered and again after the file's size or
+ctime moved, so `nixlbench` can create its data file and read it back in the
+same run.
 
 ## Transfer path
 
@@ -141,9 +134,25 @@ futures, so completion handling is identical.
   Each path-mode file needs a unique `devId`.
 
 Files have to be open with `O_DIRECT` (path mode: the `direct` flag). Every
-OpenDS library refuses the registration of a descriptor without it. Read
-and write offsets must be LBA-aligned for the `aisio` backend, which reports
-`OPENDS_INVALID_VALUE` for an unaligned start offset.
+OpenDS library refuses the registration of a descriptor without it.
+
+`libopends_aisio` takes a lease on a file it registers, which adds rules the
+other libraries do not have:
+
+* A file is registered once. A second descriptor of the same file, which a
+  second path-mode registration of it is, fails.
+* A descriptor open for writing needs the file to be open nowhere else. A
+  read-only descriptor needs it to be open for writing nowhere.
+* The process has to own the file or hold `CAP_LEASE`.
+* While the backend exists, the application must not use `SIGRTMIN+7`, nor
+  rely on `SIGIO` sent to the process.
+
+A read may start and end anywhere in the file. A write goes from accelerator
+memory to the drive by DMA when its range lies in blocks that already hold the
+file's data, it starts and ends on an LBA boundary, and the descriptor is open
+for reading and writing without `O_APPEND`, `O_DSYNC` or `O_SYNC`. Every other
+write, an append among them, goes through the filesystem in the kernel, which
+allocates the blocks.
 
 Buffers must be registered before use, as with cuFile. `registerMem()` calls
 `opends_buf_register()` so the backend can set up its DMA mappings.
