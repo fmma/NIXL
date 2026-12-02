@@ -26,6 +26,11 @@ Read the numbers as a characterization of this hardware and this software
 revision. They are not a vendor comparison and they are not a claim about any
 other configuration.
 
+The revisions are under Provenance. They predate OpenDS 0.5.0, which defaults
+to one I/O thread at queue depth 256, serves one drive in a group and renamed
+some of its variables. The defaults, the variable names and the section on
+multiple devices here are those of the earlier revisions.
+
 ## Summary
 
 The plugin saturates the drive. On a PCIe Gen4 x4 NVMe SSD, whose practical
